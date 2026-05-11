@@ -1,14 +1,15 @@
-version: '3.8'
 
 services:
   app:
     build: .
-    container_name: my_app_container
+    container_name: bot_manager_web
     ports:
       - "8000:8000"
-    # כאן קורה הקסם: מיפוי התיקייה הנוכחית לתוך הקונטיינר
     volumes:
       - .:/app
-    # דוגמה לפקודת הרצה שיודעת לעשות Reload לבד (למשל Uvicorn)
+      - /var/run/docker.sock:/var/run/docker.sock
+    environment:
+      # החלף בנתונים האמיתיים שלך
+      - TELEGRAM_BOT_TOKEN=your_bot_token_here
+      - TELEGRAM_CHAT_ID=your_chat_id_here
     command: uvicorn main:app --host 0.0.0.0 --port 8000 --reload
-    

@@ -1,0 +1,277 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Bot Commander Pro</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+    <style>
+        body { font-family: 'Inter', sans-serif; background-color: #0f172a; color: #f8fafc; }
+        .glass { background: rgba(30, 41, 59, 0.7); backdrop-filter: blur(10px); border: 1px solid rgba(255,255,255,0.1); }
+        .terminal { background: #000; font-family: monospace; color: #22c55e; padding: 15px; border-radius: 8px; max-height: 400px; overflow-y: auto; white-space: pre-wrap; text-align: left; direction: ltr; }
+    </style>
+</head>
+<body class="p-4 md:p-8">
+    <div class="max-w-6xl mx-auto">
+        <header class="flex justify-between items-center mb-10">
+            <div>
+                <h1 class="text-3xl font-bold text-white">Bot Commander <span class="text-blue-500">Pro</span></h1>
+                <p class="text-slate-400 text-sm">Hetzner Server Control & CRM</p>
+            </div>
+        </header>
+
+        <!-- כאן יוזרקו כרטיסיות הבוטים -->
+        <div id="bots-container" class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6"></div>
+    </div>
+
+    <!-- Modal ללוגים -->
+    <div id="logs-modal" class="hidden fixed inset-0 bg-black/80 flex items-center justify-center p-4 z-50">
+        <div class="glass w-full max-w-4xl p-6 rounded-2xl">
+            <div class="flex justify-between items-center mb-4">
+                <h2 id="modal-title" class="text-xl font-bold">Logs</h2>
+                <button onclick="closeModal('logs-modal')" class="text-slate-400 hover:text-white text-2xl">✖</button>
+            </div>
+            <div id="logs-content" class="terminal text-sm">טוען...</div>
+        </div>
+    </div>
+
+    <!-- Modal לשליחת הודעת תפוצה -->
+    <div id="broadcast-modal" class="hidden fixed inset-0 bg-black/80 flex items-center justify-center p-4 z-50">
+        <div class="glass w-full max-w-md p-6 rounded-2xl">
+            <h2 class="text-xl font-bold mb-4">שליחת הודעת תפוצה</h2>
+            <p id="broadcast-bot-name" class="text-sm text-slate-400 mb-2"></p>
+            <textarea id="broadcast-msg" class="w-full bg-slate-800 text-white border border-slate-600 rounded-lg p-3 mb-4 h-32 outline-none focus:border-blue-500" placeholder="הקלד הודעה לכל המשתמשים..."></textarea>
+            <div class="flex justify-end gap-2">
+                <button onclick="closeModal('broadcast-modal')" class="bg-slate-700 hover:bg-slate-600 px-4 py-2 rounded-lg transition">ביטול</button>
+                <button onclick="sendBroadcast()" class="bg-blue-600 hover:bg-blue-700 px-4 py-2 rounded-lg font-bold transition">שלח הודעה</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Modal לייב צ'אט -->
+    <div id="chat-modal" class="hidden fixed inset-0 bg-black/80 flex items-center justify-center p-4 z-50">
+        <div class="glass w-full max-w-3xl h-[80vh] p-6 rounded-2xl flex flex-col">
+            <div class="flex justify-between items-center mb-4 border-b border-slate-700 pb-2">
+                <h2 id="chat-bot-name" class="text-xl font-bold">צ'אט חי</h2>
+                <button onclick="closeModal('chat-modal')" class="text-slate-400 hover:text-white text-2xl">✖</button>
+            </div>
+            
+            <div class="flex flex-1 overflow-hidden gap-4">
+                <div class="w-1/3 border-l border-slate-700 overflow-y-auto pr-2" id="chat-users-list">
+                    <!-- רשימת משתמשים בעתיד -->
+                    <p class="text-xs text-slate-500">משתמש פעיל אחרון נבחר אוטומטית</p>
+                </div>
+                
+                <div class="w-2/3 flex flex-col">
+                    <div id="chat-messages" class="flex-1 bg-slate-900/50 rounded-lg p-4 overflow-y-auto mb-4 flex flex-col gap-2">
+                        <!-- הודעות -->
+                    </div>
+                    
+                    <div class="flex gap-2">
+                        <input type="text" id="chat-reply-input" class="flex-1 bg-slate-800 text-white border border-slate-600 rounded-lg p-2 outline-none" placeholder="הקלד תגובה למשתמש...">
+                        <button onclick="sendReply()" class="bg-blue-600 hover:bg-blue-700 px-4 py-2 rounded-lg font-bold transition">שלח</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // חשוב! ערוך את הכתובת ל-IP של השרת שלך (עבור כפתור ה-Code)
+        const SERVER_IP = "YOUR_HETZNER_IP_HERE";
+        
+        let currentBotForBroadcast = "";
+        let currentChatBot = "";
+        let currentChatUserId = "";
+
+        // ==========================================
+        // פונקציות ניהול בוטים וטעינת המסך הראשי
+        // ==========================================
+        async function fetchBots() {
+            try {
+                const res = await fetch('/api/bots');
+                const bots = await res.json();
+                const container = document.getElementById('bots-container');
+                container.innerHTML = '';
+
+                bots.forEach(bot => {
+                    const isRunning = bot.status === 'running';
+                    const vscodeLink = `vscode://vscode-remote/ssh-remote+root@${SERVER_IP}/root/${bot.name}`;
+
+                    const card = document.createElement('div');
+                    card.className = 'glass p-5 rounded-2xl relative';
+                    card.innerHTML = `
+                        <div class="flex justify-between items-start mb-2">
+                            <h3 class="text-xl font-semibold">${bot.name}</h3>
+                            <div class="flex items-center gap-2">
+                                <span class="text-xs uppercase font-bold ${isRunning ? 'text-green-400' : 'text-red-400'}">${bot.status}</span>
+                                <div class="w-2 h-2 rounded-full ${isRunning ? 'bg-green-500 shadow-[0_0_8px_#22c55e]' : 'bg-red-500'}"></div>
+                            </div>
+                        </div>
+                        <p class="text-slate-500 text-xs mb-4 truncate" dir="ltr">${bot.image}</p>
+                        
+                        <div class="grid grid-cols-2 gap-2 mb-2">
+                            <button onclick="manageBot('${bot.name}', 'restart')" class="bg-blue-600/20 hover:bg-blue-600 text-blue-400 hover:text-white border border-blue-600/50 py-2 rounded-lg text-sm transition">🔄 Restart</button>
+                            <button onclick="manageBot('${bot.name}', '${isRunning ? 'stop' : 'start'}')" class="${isRunning ? 'bg-red-600/20 hover:bg-red-600 text-red-400 border-red-600/50' : 'bg-green-600/20 hover:bg-green-600 text-green-400 border-green-600/50'} hover:text-white border py-2 rounded-lg text-sm transition">${isRunning ? '⏹ Stop' : '▶ Start'}</button>
+                        </div>
+
+                        <div class="grid grid-cols-2 gap-2 mb-2">
+                            <button onclick="openBroadcastModal('${bot.name}')" class="bg-slate-700/50 hover:bg-slate-700 py-2 rounded-lg text-sm transition">📢 Broadcast</button>
+                            <button onclick="backupDB('${bot.name}')" class="bg-slate-700/50 hover:bg-slate-700 py-2 rounded-lg text-sm transition">💾 Backup DB</button>
+                        </div>
+
+                        <div class="flex gap-2">
+                            <button onclick="showLogs('${bot.name}')" class="flex-1 border border-slate-700 hover:bg-slate-800 py-2 rounded-lg text-xs text-slate-300 transition">📝 Logs</button>
+                            <button onclick="openChat('${bot.name}')" class="flex-1 bg-purple-600/20 hover:bg-purple-600 text-purple-400 hover:text-white border border-purple-600/50 py-2 rounded-lg text-xs transition">💬 Live Chat</button>
+                            <a href="${vscodeLink}" class="flex-1 bg-blue-600 hover:bg-blue-700 text-center py-2 rounded-lg text-xs font-bold text-white transition flex items-center justify-center gap-1">Code</a>
+                        </div>
+                    `;
+                    container.appendChild(card);
+                });
+            } catch (error) {
+                console.error("Error fetching bots:", error);
+            }
+        }
+
+        async function manageBot(name, action) {
+            await fetch(`/api/bots/${name}/${action}`, { method: 'POST' });
+            fetchBots();
+        }
+
+        // ==========================================
+        // פונקציות לוגים, גיבוי ושידור
+        // ==========================================
+        async function showLogs(name) {
+            document.getElementById('logs-modal').classList.remove('hidden');
+            document.getElementById('modal-title').innerText = `Logs: ${name}`;
+            const res = await fetch(`/api/bots/${name}/logs`);
+            const data = await res.json();
+            document.getElementById('logs-content').innerText = data.logs || "אין לוגים להצגה.";
+        }
+
+        function openBroadcastModal(name) {
+            currentBotForBroadcast = name;
+            document.getElementById('broadcast-bot-name').innerText = `מטרה: ${name}`;
+            document.getElementById('broadcast-msg').value = '';
+            document.getElementById('broadcast-modal').classList.remove('hidden');
+        }
+
+        async function sendBroadcast() {
+            const msg = document.getElementById('broadcast-msg').value;
+            if(!msg) return alert("הכנס הודעה");
+            try {
+                const res = await fetch(`/api/bots/${currentBotForBroadcast}/broadcast`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ message: msg })
+                });
+                const data = await res.json();
+                if(data.status === "success") {
+                    alert("נשלח בהצלחה!");
+                    closeModal('broadcast-modal');
+                } else {
+                    alert("שגיאה: " + JSON.stringify(data));
+                }
+            } catch (e) { alert("תקלה בשליחה"); }
+        }
+
+        async function backupDB(name) {
+            alert(`מתחיל גיבוי לבוט ${name}...`);
+            try {
+                const res = await fetch(`/api/bots/${name}/backup`, { method: 'POST' });
+                const data = await res.json();
+                alert(res.ok ? data.message : "שגיאה בגיבוי: " + data.detail);
+            } catch (e) { alert("שגיאת רשת בגיבוי"); }
+        }
+
+        // ==========================================
+        // פונקציות לייב צ'אט
+        // ==========================================
+        async function openChat(botName) {
+            currentChatBot = botName;
+            document.getElementById('chat-bot-name').innerText = `צ'אט: ${botName}`;
+            document.getElementById('chat-modal').classList.remove('hidden');
+            document.getElementById('chat-messages').innerHTML = '<p class="text-center text-slate-500">טוען הודעות...</p>';
+            
+            try {
+                const res = await fetch(`/api/bots/${botName}/chat`);
+                if(!res.ok) {
+                    const err = await res.json();
+                    document.getElementById('chat-messages').innerHTML = `<p class="text-red-400 text-center">${err.detail}</p>`;
+                    return;
+                }
+                const data = await res.json();
+                renderChat(data.messages);
+            } catch(e) {
+                document.getElementById('chat-messages').innerHTML = '<p class="text-red-400 text-center">שגיאה בטעינת הנתונים.</p>';
+            }
+        }
+
+        function renderChat(messages) {
+            const msgsDiv = document.getElementById('chat-messages');
+            msgsDiv.innerHTML = '';
+            
+            if (!messages || messages.length === 0) {
+                msgsDiv.innerHTML = '<p class="text-center text-slate-500">אין הודעות להצגה.</p>';
+                return;
+            }
+
+            messages.reverse().forEach(msg => {
+                const isBot = msg.is_bot;
+                const align = isBot ? 'self-start bg-slate-700' : 'self-end bg-blue-600';
+                
+                if(!isBot) currentChatUserId = msg.user_id;
+
+                msgsDiv.innerHTML += `
+                    <div class="${align} max-w-[80%] rounded-lg p-3 text-sm">
+                        <span class="block text-xs text-slate-300 mb-1">${isBot ? 'בוט' : 'משתמש: ' + msg.user_id}</span>
+                        ${msg.message}
+                    </div>
+                `;
+            });
+            msgsDiv.scrollTop = msgsDiv.scrollHeight;
+        }
+
+        async function sendReply() {
+            const input = document.getElementById('chat-reply-input');
+            const text = input.value;
+            if(!text || !currentChatUserId) return alert("חסר טקסט או שלא נבחר משתמש");
+
+            input.value = 'שולח...';
+            input.disabled = true;
+
+            try {
+                const res = await fetch(`/api/bots/${currentChatBot}/chat/reply`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ user_id: String(currentChatUserId), message: text })
+                });
+                
+                if(res.ok) {
+                    input.value = '';
+                    openChat(currentChatBot); 
+                } else {
+                    const err = await res.json();
+                    alert("שגיאה: " + err.detail);
+                }
+            } catch(e) {
+                alert("תקלה בשליחה");
+            } finally {
+                input.disabled = false;
+            }
+        }
+
+        // ==========================================
+        // פונקציות עזר
+        // ==========================================
+        function closeModal(modalId) {
+            document.getElementById(modalId).classList.add('hidden');
+        }
+
+        // טעינה ראשונית ודגימה מחדש כל 5 שניות
+        fetchBots();
+        setInterval(fetchBots, 5000);
+    </script>
+</body>
+</html>
