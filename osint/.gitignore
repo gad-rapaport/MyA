@@ -1,0 +1,7 @@
+# Python virtualenv (recreate with setup.sh)
+venv/
+__pycache__/
+*.pyc
+
+# holehe CSV output
+*.csv
